@@ -31,7 +31,7 @@ export type TeacherState = {
 };
 export type ImportDraft = {
   title: string; date: string; time: string; priority: WorkPriority; category: WorkCategory;
-  remind: boolean; notes: string; needsReview: boolean;
+  remind: boolean; notes: string; needsReview: boolean; campus?:string; location?:string; participants?:string; timeRange?:string;
 };
 
 const DAY = 86400000;
@@ -230,7 +230,7 @@ function inferCategory(line: string): WorkCategory {
   if (/突发|冲突|争执|受伤|事件处理/.test(line)) return 'incident';
   if (/访谈|谈心|关爱|心理|家访|家校|家长沟通/.test(line)) return 'care';
   if (/材料|报表|统计表|上报|提交|填报|名单|收集/.test(line)) return 'material';
-  if (/活动|运动会|比赛|春游|秋游|演出|阅读分享/.test(line)) return 'activity';
+  if (/活动|研讨|教研|公开课|观摩课|示范课|讲座|运动会|比赛|春游|秋游|演出|阅读分享/.test(line)) return 'activity';
   return 'daily';
 }
 
@@ -263,8 +263,8 @@ export function parseWorkText(text: string, baseDate: string = teacherToday()): 
     }
     if (explicit && !dateValue) review = true;
     // Multiple dates/ranges require review instead of inventing a single deadline.
-    if (/至|到|[~～]/.test(line) && /日期|\d|周|星期/.test(line)) review = true;
-    if (dateToken) line = line.replace(dateToken,'').trim();
+    if (/(?:\d{1,2}[月日号]|周[一二三四五六日天]|星期[一二三四五六日天])\s*(?:至|到|[~～-])\s*(?:\d|周|星期)/.test(line)) review = true;
+    if (dateToken) {line = line.replace(dateToken,'').trim();if(iso||md||short)line=line.replace(/^[（(]?(?:周|星期|礼拜)[一二三四五六日天][）)]?\s*/, '').trim();}
     if (!explicit) { dateValue = inheritedDate; review = inheritedReview; }
 
     let timeValue = '', timeToken = '';
@@ -295,6 +295,42 @@ export function parseWorkText(text: string, baseDate: string = teacherToday()): 
     result.push({title:line,date:dateValue,time:timeValue,priority,category:inferCategory(original),remind:true,notes:`原文：${original}`,needsReview:review||!dateValue});
   }
   return result;
+}
+
+/** Recognize headed tables and labelled records without guessing missing fields. */
+export function recognizeWorkSchedule(text:string,baseDate:string=teacherToday()): (ImportDraft & {keywords:string[];recommended:boolean})[] {
+ const keywords=['工作安排','会议','例会','开会','班会','活动','研讨','教研','公开课','观摩课','示范课','讲座','培训','审核','审校','检查','调研'];
+ const aliases:Record<string,string>={'日期':'date','时间':'time','校区':'campus','地点':'location','内容':'content','工作内容':'content','工作安排':'content','活动内容':'content','事项':'content','参加人员':'participants','参与人员':'participants','参会人员':'participants'};
+ let headers:string[]=[];let lastDate='',lastCampus='';
+ const normalized:string[]=[];
+ for(const raw of text.replace(/\r/g,'').split('\n')) {
+   const line=raw.trim();if(!line)continue;
+   const cells=raw.trimEnd().replace(/^\||\|$/g,'').split(/\t|[|｜]| {2,}/).map(x=>x.trim());
+   const mapped=cells.map(c=>aliases[c]||'');
+   if(mapped.includes('content')&&mapped.filter(Boolean).length>=2){headers=mapped;lastDate='';lastCampus='';continue;}
+   if(headers.length&&cells.length>=2){
+     const row:Record<string,string>={};headers.forEach((h,i)=>{if(h)row[h]=cells[i]||'';});
+     if(row.date)lastDate=row.date.replace(/\s+/g,'').replace(/(?:星期|周)[一二三四五六日天]/g,'');if(row.campus)lastCampus=row.campus;
+     if(!row.content)continue;
+     const timeRange=row.time||'';const firstTime=timeRange.match(/\d{1,2}[:：]\d{2}/)?.[0]||timeRange;
+     normalized.push([lastDate,firstTime,row.content,'【时段】'+timeRange,'【校区】'+(row.campus||lastCampus),'【地点】'+(row.location||''),'【参加人员】'+(row.participants||'')].filter(Boolean).join(' '));
+   } else normalized.push(line);
+ }
+ const prepared=normalized.join('\n').replace(/(?:日期|时间|内容|工作内容|工作安排|校区|地点|参加人员|参与人员|参会人员)\s*[:：]/g,m=>m.startsWith('日期')||m.startsWith('时间')||m.startsWith('内容')||m.startsWith('工作')?'':m.startsWith('校区')?'【校区】':m.startsWith('地点')?'【地点】':'【参加人员】');
+ const ranks={high:0,medium:1,low:2};
+ return parseWorkText(prepared,baseDate).map(d=>{
+   const fields:Record<string,string>={};
+   const title=d.title.replace(/【(校区|地点|参加人员|时段)】([^【]*)/g,(_,key,value)=>{fields[key]=value.trim().replace(/[，,;；]+$/,'');return '';}).trim();
+   const matched=keywords.filter(k=>title.includes(k));
+   const timeRange=fields['时段']||'';
+   const campus=fields['校区']||'',location=fields['地点']||'',participants=fields['参加人员']||'';
+   return {...d,title,campus,location,participants,timeRange,notes:[campus&&'校区：'+campus,location&&'地点：'+location,participants&&'参加人员：'+participants].filter(Boolean).join('；'),keywords:matched,recommended:matched.length>0};
+ }).filter(d=>d.recommended&&!Object.keys(aliases).includes(d.title))
+ .sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'99').localeCompare(b.time||'99')||ranks[a.priority]-ranks[b.priority]);
+}
+
+export function scheduleDetails(d:Pick<ImportDraft,'campus'|'location'|'participants'|'timeRange'>):string {
+ return [d.timeRange?.trim()&&'时段：'+d.timeRange.trim(),d.campus?.trim()&&'校区：'+d.campus.trim(),d.location?.trim()&&'地点：'+d.location.trim(),d.participants?.trim()&&'参加人员：'+d.participants.trim()].filter(Boolean).join('；');
 }
 
 function timestampDate(value: string | undefined, fallback: string): string {

@@ -1,9 +1,10 @@
-import {teacherStore,message,confirm} from '../../store';
+import {visitTeacherPage,backTeacherPage,teacherStore,message,confirm} from '../../store';
 import {createTeacherState,teacherToday,QUOTE_COUNT} from '../../core/teacher';
 import {teacherMiniConfig} from '../../config';
 const weekdays=[{value:1,label:'每周一'},{value:2,label:'每周二'},{value:3,label:'每周三'},{value:4,label:'每周四'},{value:5,label:'每周五'},{value:6,label:'每周六'},{value:7,label:'每周日'}];
-Page({data:{form:{},weekdays,dayIndex:0,error:'',templateId:teacherMiniConfig.subscribeTemplateId,quoteCount:QUOTE_COUNT,shownQuotes:0},
- onShow(){const s=teacherStore.state();let template=teacherMiniConfig.subscribeTemplateId;try{template=wx.getStorageSync('qinghe.teacher.subscribe-template')||template;}catch{}this.setData({form:{...s.settings},dayIndex:Math.max(0,weekdays.findIndex(d=>d.value===s.settings.meetingReminderDay)),error:teacherStore.error(),shownQuotes:new Set(Object.values(s.quoteHistory)).size,templateId:template});},
+Page({
+ back(){backTeacherPage();},data:{form:{},weekdays,dayIndex:0,error:'',templateId:teacherMiniConfig.subscribeTemplateId,quoteCount:QUOTE_COUNT,shownQuotes:0},
+ onShow(){this.setData({canGoBack:visitTeacherPage('/pages/settings/index')});const s=teacherStore.state();let template=teacherMiniConfig.subscribeTemplateId;try{template=wx.getStorageSync('qinghe.teacher.subscribe-template')||template;}catch{}this.setData({form:{...s.settings},dayIndex:Math.max(0,weekdays.findIndex(d=>d.value===s.settings.meetingReminderDay)),error:teacherStore.error(),shownQuotes:new Set(Object.values(s.quoteHistory)).size,templateId:template});},
  input(e:any){this.setData({['form.'+e.currentTarget.dataset.field]:e.detail.value});},
  day(e:any){const index=Number(e.detail.value);this.setData({dayIndex:index,'form.meetingReminderDay':weekdays[index].value});},
  save(){try{const f=this.data.form as any;if(!f.teacherName.trim()||!f.className.trim()||!f.termName.trim())throw new Error('请填写教师称呼、班级与学期');if(!f.termStart)throw new Error('请选择学期开始日期');teacherStore.commit({...teacherStore.state(),settings:{...f,teacherName:f.teacherName.trim(),className:f.className.trim(),termName:f.termName.trim()}});this.setData({error:''});message('工作台设置已保存到本机');}catch(e){this.setData({error:e instanceof Error?e.message:String(e)});}},

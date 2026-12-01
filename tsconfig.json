@@ -46,7 +46,8 @@
     "local-main.tsx",
     "lib/cloud-sync.ts",
     "components/cloud-gate.tsx",
-    "hooks/use-plan-storage.ts"
+    "hooks/use-plan-storage.ts",
+    "lib/pdf-worker.d.ts"
   ],
   "exclude": [
     "node_modules",
