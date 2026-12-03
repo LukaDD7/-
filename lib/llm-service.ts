@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { addDays, dateKey, clock, validClock } from './planner.ts';
 
-export type LLMEnvironment={ [key:string]:string|undefined; BOYU_API_KEY?:string;BOYU_API_BASE?:string;BOYU_MODEL?:string};
+export type LLMEnvironment={ [key:string]:string|undefined; BOYU_API_KEY?:string;BOYU_API_BASE?:string;BOYU_MODEL?:string;BOYU_TEACHER_MODEL?:string};
 const dayField=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal(''));
 const timeField=z.string().refine(v=>v===''||validClock(v)).default('');
 const draftSchema=z.object({title:z.string().trim().min(1).max(200),minutes:z.number().int().min(5).max(480),deadline:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')),notBefore:dayField.default(''),notBeforeTime:timeField,deadlineTime:timeField,priority:z.enum(['high','medium','low']),category:z.enum(['work','study','personal']),splittable:z.boolean(),notes:z.string().max(2000),dependsOn:z.array(z.number().int().min(0).max(7)).max(7).default([])});
 const inputSchema=z.object({text:z.string().trim().min(2).max(4000),today:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),context:z.object({workStart:z.string(),workEnd:z.string()}).optional()});
-export type LLMUsage={providerCalled:boolean;promptTokens?:number;completionTokens?:number;totalTokens?:number};
+export type LLMUsage={providerCalled:boolean;promptTokens?:number;completionTokens?:number;totalTokens?:number;imageTokens?:number};
 export async function llmResponse(request:Request,env:LLMEnvironment,observe?:(usage:LLMUsage)=>void):Promise<Response>{
   const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
   const respond=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers});

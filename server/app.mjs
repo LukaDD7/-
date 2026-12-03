@@ -7,8 +7,9 @@ import {beginUsage,finishUsage,getUsage} from './usage.mjs';
 import {getAccess,reserveAI,createLinkTicket,transaction,redeemInvite} from './access.mjs';
 import {exchangeCode,loginWeChat,wechatConfigured} from './wechat.mjs';
 import {llmResponse} from '../lib/llm-service.ts';
+import {teacherLlmResponse,teacherVlmResponse,teacherPdfResponse} from '../lib/teacher-llm-service.ts';
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.json':'application/json'};
-export async function makeServer({db,env=process.env,staticRoot=resolve('dist-local'),invokeLLM=llmResponse,exchangeWechat=exchangeCode}){
+export async function makeServer({db,env=process.env,staticRoot=resolve('dist-local'),invokeLLM=llmResponse,invokeTeacherLLM=teacherLlmResponse,invokeTeacherVLM=teacherVlmResponse,invokeTeacherPDF=teacherPdfResponse,exchangeWechat=exchangeCode}){
  const origin=env.APP_ORIGIN||'http://127.0.0.1:8080';
  const originURL=new URL(origin);
  if(originURL.origin!==origin)throw new Error('APP_ORIGIN must be an origin without a trailing slash');
@@ -16,7 +17,9 @@ export async function makeServer({db,env=process.env,staticRoot=resolve('dist-lo
  const secure=originURL.protocol==='https:';
  const cookie=(token,clear=false)=>`shixu_session=${clear?'':token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${clear?0:7*86400}${secure?'; Secure':''}`;
  const dummyHash=await hashPassword('invalid-account-placeholder');
- const rates=new Map();let inFlight=0;
+ const configuredLimit=(value,fallback,max)=>{const parsed=Number(value);return Number.isInteger(parsed)&&parsed>=0&&parsed<=max?parsed:fallback;};
+ const vlmDailyLimit=configuredLimit(env.AI_VLM_DAILY_LIMIT,5,1000),globalDailyLimit=configuredLimit(env.AI_GLOBAL_DAILY_LIMIT,200,100000);
+ const rates=new Map(),userInFlight=new Map();let inFlight=0;
  function take(key,limit,window=60000){
   const now=Date.now();
   if(rates.size>2000)for(const [k,v] of rates)if(v.until<now)rates.delete(k);
@@ -24,9 +27,9 @@ export async function makeServer({db,env=process.env,staticRoot=resolve('dist-lo
   slot.count++;rates.set(key,slot);return slot.count<=limit;
  }
  function json(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
- async function body(req){
+ async function body(req,maxLength=1024*1024){
   if(!req.headers['content-type']?.startsWith('application/json')){const e=new Error('请求格式不正确');e.status=415;throw e;}
-  let length=0;const pieces=[];for await(const part of req){length+=part.length;if(length>1024*1024){const e=new Error('输入过长');e.status=413;throw e;}pieces.push(part);}
+  let length=0;const pieces=[];for await(const part of req){length+=part.length;if(length>maxLength){const e=new Error('输入过长');e.status=413;throw e;}pieces.push(part);}
   try{const parsed=JSON.parse(Buffer.concat(pieces).toString());if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('invalid_body');return parsed;}catch{const e=new Error('请求格式不正确');e.status=400;throw e;}
  }
  return createServer(async(req,res)=>{
@@ -80,22 +83,30 @@ export async function makeServer({db,env=process.env,staticRoot=resolve('dist-lo
      if(!take(`save:${user.id}`,120))return json(res,429,{error:'保存过于频繁，请稍后重试'});
      const data=await body(req);const saved=await savePlan(db,user.id,data.revision,data.state);return json(res,saved.status,saved);
     }
-    if(path==='/api/plan'&&(req.method==='GET'||req.method==='POST')){
+    if((path==='/api/plan'||path==='/api/teacher/parse'||path==='/api/teacher/parse-image'||path==='/api/teacher/parse-pdf')&&(req.method==='GET'||req.method==='POST')){
+     const teacherText=path==='/api/teacher/parse',vision=path==='/api/teacher/parse-image',pdf=path==='/api/teacher/parse-pdf',teacher=teacherText||vision||pdf,invoke=pdf?invokeTeacherPDF:vision?invokeTeacherVLM:teacherText?invokeTeacherLLM:invokeLLM;
      if(req.method==='GET'){
-      const result=await invokeLLM(new Request(origin+path),env);res.statusCode=result.status;result.headers.forEach((v,k)=>res.setHeader(k,v));res.end(await result.text());return;
+      const result=await invoke(new Request(origin+path),env);res.statusCode=result.status;result.headers.forEach((v,k)=>res.setHeader(k,v));res.end(await result.text());return;
      }
      if(!take(`ai:${user.id}`,10))return json(res,429,{error:'AI 请求过于频繁，请稍后重试'});
-     const data=await body(req);if(JSON.stringify(data).length>12000)return json(res,413,{error:'任务描述过长'});
-     if(typeof data.text!=='string'||data.text.trim().length<2||data.text.length>4000)return json(res,400,{error:'请填写 2～4000 字的任务描述'});
+     const data=await body(req,pdf?12100000:vision?6100000:undefined);if(JSON.stringify(data).length>(pdf?12100000:vision?6100000:teacher?50000:12000))return json(res,413,{error:pdf?'PDF 过大':vision?'图片过大':teacher?'通知内容过长':'任务描述过长'});
+     const textLimit=teacherText?12000:4000;
+     if(!vision&&!pdf&&(typeof data.text!=='string'||data.text.trim().length<2||data.text.length>textLimit))return json(res,400,{error:`请填写 2～${textLimit} 字的${teacherText?'通知文字':'任务描述'}`});
+     const active=userInFlight.get(user.id)||0;
+     if(vision&&active>=1)return json(res,429,{error:'已有一张图片正在整理，请完成后再试',code:'ai_concurrency_limit'});
      if(inFlight>=2)return json(res,429,{error:'AI 正在处理其他请求，请稍后重试'});
-     inFlight++;
+     inFlight++;userInFlight.set(user.id,active+1);
      let usageId=null,status=500,usage;const started=Date.now();
      try{
-      if(!await reserveAI(db,user.id))return json(res,429,{error:'今日 AI 额度已用完，请明天再试',code:'quota_exhausted'});
-      usageId=await beginUsage(db,user.id,env.BOYU_MODEL||'kimi-k3');
+      let reserved;
+      try{reserved=await reserveAI(db,user.id,{vision,vlmDailyLimit,globalDailyLimit});}
+      catch(error){if(error.status)return json(res,error.status,{error:error.message,code:error.code});throw error;}
+      if(!reserved)return json(res,429,{error:'今日 AI 额度已用完，请明天再试',code:'quota_exhausted'});
+      const operation=vision?'teacher_image':pdf?'teacher_pdf':teacherText?'teacher_text':'planner';
+      usageId=await beginUsage(db,user.id,(vision?env.BOYU_VLM_MODEL||'kimi-k2.5':teacherText||pdf?env.BOYU_TEACHER_MODEL:'')||env.BOYU_MODEL||'kimi-k3',operation);
       const request=new Request(origin+path,{method:'POST',headers:req.headers.origin?{origin:req.headers.origin}:{},body:JSON.stringify(data)});
-      const result=await invokeLLM(request,env,event=>{usage=event;});status=result.status;const text=await result.text();res.statusCode=result.status;result.headers.forEach((v,k)=>res.setHeader(k,v));res.end(text);
-     }finally{inFlight--;if(usageId)try{await finishUsage(db,usageId,status,Date.now()-started,usage);}catch{console.error('AI usage finalization unavailable; pending record retained');}}
+      const result=await invoke(request,env,event=>{usage=event;});status=result.status;const text=await result.text();res.statusCode=result.status;result.headers.forEach((v,k)=>res.setHeader(k,v));res.end(text);
+     }finally{inFlight--;const remaining=(userInFlight.get(user.id)||1)-1;if(remaining>0)userInFlight.set(user.id,remaining);else userInFlight.delete(user.id);if(usageId)try{await finishUsage(db,usageId,status,Date.now()-started,usage);}catch{console.error('AI usage finalization unavailable; pending record retained');}}
      return;
     }
     return json(res,404,{error:'接口不存在'});

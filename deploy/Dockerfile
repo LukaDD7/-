@@ -4,7 +4,7 @@ WORKDIR /app
 COPY deploy/runtime/package.json deploy/runtime/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY server ./server
-COPY lib/planner.ts lib/llm-service.ts ./lib/
+COPY lib/planner.ts lib/llm-service.ts lib/teacher.ts lib/teacher-llm-service.ts lib/teacher-pdf.ts ./lib/
 COPY dist-local ./dist-local
 USER node
 EXPOSE 8080

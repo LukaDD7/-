@@ -1,4 +1,4 @@
-import { teacherToday, teacherMonday, teacherAddDays, validateTeacherState, type TeacherState } from './teacher.ts';
+import { teacherToday, teacherMonday, teacherAddDays, validateTeacherState, type TeacherState, type ImportDraft } from './teacher.ts';
 
 export type TeacherReminder = {
   id: string;
@@ -68,15 +68,50 @@ export function buildTeacherReminders(state: TeacherState, now = Date.now()): Te
     .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
 }
 
-export async function readScheduleImage(file: File): Promise<string> {
+async function imageDataURL(file: File, maxMB: number): Promise<string> {
   if (!file.type.startsWith('image/')) throw new Error('请选择图片文件。');
-  if (file.size > 10 * 1024 * 1024) throw new Error('图片不能超过 10 MB，请压缩后重试。');
-  const dataURL = await new Promise<string>((resolve, reject) => {
+  if (file.size > maxMB * 1024 * 1024) throw new Error(`图片不能超过 ${maxMB} MB，请压缩后重试。`);
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error('图片读取失败，请重新选择。'));
     reader.readAsDataURL(file);
   });
+}
+
+export async function readScheduleImageDrafts(file: File, baseDate: string): Promise<ImportDraft[]> {
+  const dataURL = await imageDataURL(file, 4);
+  const response = await fetch('/api/teacher/parse-image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: dataURL, baseDate }), signal: AbortSignal.timeout(95000) });
+  const payload = await response.json() as { drafts?: ImportDraft[]; error?: string };
+  if (!response.ok) throw new Error(payload.error || 'VLM 图片整理失败，请使用本机 OCR 或粘贴文字。');
+  if (!payload.drafts?.length) throw new Error('VLM 没有识别到工作安排，请使用本机 OCR 或粘贴文字。');
+  return payload.drafts;
+}
+
+export async function readSchedulePdfDrafts(file: File, baseDate: string): Promise<{ drafts: ImportDraft[]; pageCount: number; characterCount: number; tableReview: boolean }> {
+  if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) throw new Error('请选择 PDF 文件。');
+  if (file.size > 8 * 1024 * 1024) throw new Error('PDF 不能超过 8 MB，请压缩后重试。');
+  const dataURL = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('PDF 读取失败，请重新选择。'));
+    reader.readAsDataURL(file);
+  });
+  let payload: { drafts?: ImportDraft[]; pageCount?: number; characterCount?: number; tableReview?: boolean; error?: string };
+  try {
+    const response = await fetch('/api/teacher/parse-pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pdf: dataURL, baseDate }), signal: AbortSignal.timeout(95000) });
+    payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'PDF 整理失败，请转成图片或粘贴文字。');
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) throw new Error('PDF 整理超时，请拆分文件或转成图片后重试。');
+    throw error;
+  }
+  if (!payload.drafts?.length) throw new Error('PDF 没有识别到工作安排，请转成图片或粘贴文字。');
+  return { drafts: payload.drafts, pageCount: payload.pageCount || 0, characterCount: payload.characterCount || 0, tableReview: !!payload.tableReview };
+}
+
+export async function readScheduleImage(file: File): Promise<string> {
+  const dataURL = await imageDataURL(file, 10);
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 65_000);
   try {

@@ -1,0 +1,5 @@
+import { teacherVlmResponse } from '@/lib/teacher-llm-service';
+import { localAIRoute } from '@/lib/local-ai-route';
+export const dynamic = 'force-dynamic';
+export async function GET(request: Request) { return localAIRoute(request, () => teacherVlmResponse(request, process.env)); }
+export async function POST(request: Request) { return localAIRoute(request, () => teacherVlmResponse(request, process.env)); }

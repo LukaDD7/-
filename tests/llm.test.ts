@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {llmResponse} from '../lib/llm-service.ts';
+import {localAIRoute} from '../lib/local-ai-route.ts';
 const env={BOYU_API_KEY:'unit-test-not-a-key',BOYU_API_BASE:'https://example.invalid/v1/',BOYU_MODEL:'kimi-k3'};
 const request=(text='周五前写完需求文档')=>new Request('http://localhost:5173/api/plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,today:'2026-10-13'})});
 const draft={title:'梳理需求',minutes:60,deadline:'2026-10-16',priority:'medium',category:'work',splittable:true,notes:'形成需求清单',dependsOn:[]};
@@ -28,4 +29,12 @@ test('telemetry keeps provider tokens even when returned tasks are invalid',asyn
 });
 test('unknown and invalid provider usage is not reported as zero',async()=>{
  const original=globalThis.fetch;try{let usage:any;globalThis.fetch=async()=>new Response(JSON.stringify({usage:{prompt_tokens:-1,completion_tokens:'2'},choices:[{message:{content:JSON.stringify({summary:'草案',tasks:[draft]})}}]}));await llmResponse(request(),env,event=>{usage=event;});assert.deepEqual(usage,{providerCalled:true});}finally{globalThis.fetch=original;}
+});
+test('framework AI routes are closed outside explicit loopback development',async()=>{
+ const environment=process.env as Record<string,string|undefined>;const original=environment.NODE_ENV;let calls=0;const handler=()=>{calls++;return Response.json({ok:true});};
+ try{
+  environment.NODE_ENV='production';assert.equal((await localAIRoute(request(),handler)).status,404);
+  environment.NODE_ENV='development';assert.equal((await localAIRoute(new Request('https://public.example.test/api/plan'),handler)).status,404);assert.equal(calls,0);
+  const local=await localAIRoute(request(),handler);assert.equal(local.status,200);assert.equal(calls,1);
+ }finally{if(original===undefined)delete environment.NODE_ENV;else environment.NODE_ENV=original;}
 });

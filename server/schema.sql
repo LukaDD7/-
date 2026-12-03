@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS shixu_ai_usage (
  id uuid PRIMARY KEY,
  user_id uuid NOT NULL REFERENCES shixu_users(id) ON DELETE CASCADE,
  model text NOT NULL,
+ operation text NOT NULL DEFAULT 'planner',
  outcome text NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','success','error','rejected')),
  http_status integer,
  duration_ms integer,
@@ -29,9 +30,12 @@ CREATE TABLE IF NOT EXISTS shixu_ai_usage (
  prompt_tokens integer,
  completion_tokens integer,
  total_tokens integer,
+ image_tokens integer,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS shixu_ai_usage_user_created ON shixu_ai_usage(user_id,created_at DESC);
+ALTER TABLE shixu_ai_usage ADD COLUMN IF NOT EXISTS image_tokens integer;
+ALTER TABLE shixu_ai_usage ADD COLUMN IF NOT EXISTS operation text NOT NULL DEFAULT 'planner';
 -- v0.5: WeChat identity, closed beta access and future subscription entitlements.
 ALTER TABLE shixu_users ADD COLUMN IF NOT EXISTS access_mode text NOT NULL DEFAULT 'legacy';
 ALTER TABLE shixu_users ADD COLUMN IF NOT EXISTS account_status text NOT NULL DEFAULT 'active';
@@ -68,5 +72,10 @@ CREATE TABLE IF NOT EXISTS shixu_link_tickets (
 );
 CREATE TABLE IF NOT EXISTS shixu_daily_ai (
  user_id uuid NOT NULL REFERENCES shixu_users(id) ON DELETE CASCADE,
- day date NOT NULL, used_count integer NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day)
+ day date NOT NULL, used_count integer NOT NULL DEFAULT 0,
+ vlm_used_count integer NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day)
+);
+ALTER TABLE shixu_daily_ai ADD COLUMN IF NOT EXISTS vlm_used_count integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS shixu_daily_ai_budget (
+ day date PRIMARY KEY, used_count integer NOT NULL DEFAULT 0
 );
