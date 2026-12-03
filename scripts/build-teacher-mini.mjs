@@ -19,4 +19,4 @@ async function walk(dir){for(const entry of await readdir(dir,{withFileTypes:tru
 await walk(source);
 await compile(resolve(root,'lib/teacher.ts'),resolve(output,'core/teacher.js'));
 await writeFile(resolve(output,'BUILD-INFO.json'),JSON.stringify({version:'1.0.0-local',builtAt:new Date().toISOString(),sharedCore:['lib/teacher.ts'],appIdConfigured:!!config.appId,ocrConfigured:!!config.ocrUrl,reminderBackendConfigured:false,storage:'device-only'},null,2));
-console.log(`知班小程序已生成：${output}。本机资料模式；微信定时推送后台未配置。`);
+console.log(`班助班助小程序已生成：${output}。本机资料模式；微信定时推送后台未配置。`);

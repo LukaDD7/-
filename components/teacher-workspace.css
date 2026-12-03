@@ -9,3 +9,9 @@
 @media print{.t-sidebar,.t-topbar,.t-mobile-bottom,.t-heading-actions,.t-page-footer,.t-demo-bar{display:none!important}.t-content{padding:0}.t-main{width:100%}.teacher-app{background:#fff}.t-panel{break-inside:avoid}.t-dialog-backdrop{position:absolute;background:#fff;backdrop-filter:none}.t-dialog{box-shadow:none;max-height:none;width:100%;border:0}.t-dialog-footer,.t-dialog-head{display:none}}
 
 @media(max-width:760px){.t-sidebar{visibility:hidden}.t-sidebar.is-open{visibility:visible}}
+
+.t-import-actions{position:sticky;bottom:0;z-index:2;background:#fff;padding:12px 0 4px;border-top:1px solid var(--t-line);box-shadow:0 -8px 16px #fff}.t-import-actions .t-form-error{margin:8px 0;overflow-wrap:anywhere}.t-import-actions .t-dialog-footer{margin-top:8px}
+
+.t-summary-overview{margin:20px 0}.t-summary-overview h2{font-size:18px;margin-bottom:12px}.t-summary-overview p{margin:8px 0;line-height:1.9}.t-summary-overview strong{font-size:22px;color:var(--t-green)}.t-summary-encouragement{padding:16px;background:var(--t-soft);border-radius:10px;color:var(--t-green)}
+
+.teacher-app .t-page-back{display:inline-flex;margin:0 0 16px;align-items:center;gap:6px}
