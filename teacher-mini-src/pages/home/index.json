@@ -1,1 +1,6 @@
-{"navigationBarTitleText":"班助班助 · 工作台"}
+{
+  "navigationBarTitleText": "班助班助 · 工作台",
+  "usingComponents": {
+    "agent-drawer": "../../components/agent-drawer/index"
+  }
+}

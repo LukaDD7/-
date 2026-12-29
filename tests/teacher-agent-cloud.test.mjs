@@ -23,6 +23,7 @@ const dayAfter = teacherAddDays(teacherToday(), 2);
 let agentIngestCalls = 0;
 let agentRefineLlmCalls = 0;
 let timetableCalls = 0;
+let habitSummarizeCalls = 0;
 
 const fakeEnv = {
   APP_ORIGIN: 'https://planner.example.test',
@@ -122,6 +123,15 @@ const server = await makeServer({
       slots: [{ id: 'tt-parsed-1', weekday: 1, startTime: '08:00', endTime: '08:45', title: '初二数学', location: '302' }],
       model: 'test-text-model',
       source: 'text',
+    };
+  },
+  invokeSummarizeHabits: async ({ feedbackRows, observe }) => {
+    habitSummarizeCalls++;
+    observe?.({ providerCalled: true, promptTokens: 40, completionTokens: 20, totalTokens: 60 });
+    return {
+      habitSummary: `已总结 ${feedbackRows.length} 条偏好：家长会习惯提前 60 分钟提醒，筹备优先安排下午。`,
+      llmCalled: true,
+      model: 'test-text-model',
     };
   },
 });
@@ -332,6 +342,27 @@ test('full agent flow: ingest -> deterministic refine (0 quota) -> NL refine (1 
   assert.equal(feedbackRows.length, 2);
   assert.equal(feedbackRows[0].ai_suggested.remindBefore, 30);
   assert.equal(feedbackRows[0].user_final.remindBefore, 60);
+
+  // 5. Refresh habits (uses 1 quota, marks feedback processed)
+  const beforeHabitQuota = (await (await call('/api/access', { cookie: bobCookie })).json()).dailyUsed;
+  const habitRes = await call('/api/teacher/profile/refresh-habits', { cookie: bobCookie, method: 'POST', body: {} });
+  assert.equal(habitRes.status, 200);
+  const habitData = await habitRes.json();
+  assert.equal(habitData.updated, true);
+  assert.equal(habitData.processedCount, 2);
+  assert.equal(habitSummarizeCalls, 1);
+  assert.match(habitData.habitSummary, /提前 60 分钟提醒/);
+  const afterHabitQuota = (await (await call('/api/access', { cookie: bobCookie })).json()).dailyUsed;
+  assert.equal(afterHabitQuota, beforeHabitQuota + 1);
+
+  // 6. Refresh habits again with zero unprocessed rows -> 0 LLM call, 0 quota
+  const noopHabitRes = await call('/api/teacher/profile/refresh-habits', { cookie: bobCookie, method: 'POST', body: {} });
+  assert.equal(noopHabitRes.status, 200);
+  const noopHabitData = await noopHabitRes.json();
+  assert.equal(noopHabitData.updated, false);
+  assert.equal(noopHabitData.processedCount, 0);
+  assert.equal(habitSummarizeCalls, 1);
+  assert.equal((await (await call('/api/access', { cookie: bobCookie })).json()).dailyUsed, afterHabitQuota);
 });
 
 test('processDueTeacherReminders skips safely without template ID, sends with token cache, and retries/fails cleanly', async () => {

@@ -1,12 +1,177 @@
-<view class="page"><button wx:if="{{canGoBack}}" class="secondary small page-back" bindtap="back">‹ 返回上一页</button>
- <view class="title">{{greetingName}}，您辛苦了。</view><view class="subtitle">把琐碎交给班助班助，把更多时间留给陪伴。</view><view class="subtitle">{{today}} · {{settings.className}} · {{settings.termName}}</view>
- <view wx:if="error" class="warning">{{error}}</view><view wx:if="demo" class="warning row"><view class="min-width">正在展示示例资料，可自由体验。</view><view class="link nowrap" bindtap="clearDemo">清空示例</view></view>
- <view class="card soft-green"><view class="muted">每日一句 · {{quote.kind}}</view><view class="quote">{{quote.text}}</view><view class="muted">你的认真，值得被看见。</view></view>
- <view wx:if="meetingNudge" class="warning row" bindtap="meeting"><view class="min-width">本周班会主题还没有记录，花一分钟记下来吧。</view><view class="link nowrap">去记录 →</view></view><view class="stat-grid"><view class="stat"><view class="stat-label">今天待办</view><view class="stat-number">{{todayCount}}</view><view class="small-text">把重要的事放在前面</view></view><view class="stat" bindtap="meetingArchives"><view class="stat-label">本周班会</view><view class="stat-number">{{weeklyMeetingCount}}</view><view class="small-text">已开展 {{weeklyMeetingHeld}} 场</view></view><view class="stat" bindtap="students"><view class="stat-label">需要跟进的学生</view><view class="stat-number">{{followUpCount}}</view><view class="small-text">每一份关注，都有回应</view></view><view class="stat" bindtap="archives"><view class="stat-label">待办结事件</view><view class="stat-number">{{openIncidentCount}}</view><view class="small-text">记录与跟进，妥善安放</view></view></view>
- <view class="actions"><button class="primary small" bindtap="add">＋ 新建待办</button><button class="secondary small" bindtap="import">识别通知 / 周程</button><button class="secondary small" bindtap="incident">随手记事</button><button class="secondary small" bindtap="meeting">记录班会</button></view>
- <view class="row"><view class="section">工作清单</view><view class="link" bindtap="sort">{{sort==='time'?'按时间排序':'按轻重缓急'}} ⇅</view></view>
- <view class="tabs"><view class="tab {{tab==='today'?'selected':''}}" data-tab="today" bindtap="tab">今天</view><view class="tab {{tab==='overdue'?'selected':''}}" data-tab="overdue" bindtap="tab">逾期 {{overdueCount}}</view><view class="tab {{tab==='all'?'selected':''}}" data-tab="all" bindtap="tab">全部待办</view><view class="tab {{tab==='done'?'selected':''}}" data-tab="done" bindtap="tab">已完成</view></view>
- <view class="card"><view wx:for="{{items}}" wx:key="id" class="task"><view class="row"><view class="circle {{item.status==='done'?'active':''}}" data-id="{{item.id}}" bindtap="toggle">{{item.status==='done'?'✓':''}}</view><view class="min-width" data-id="{{item.id}}" bindtap="edit"><view class="task-name {{item.status==='done'?'done':''}}">{{item.title}}</view><view class="meta">{{item.date || '待安排日期'}} {{item.time || '全天'}} · {{item.categoryName}}</view><view class="badge {{item.priority==='high'?'high':''}}">{{item.priorityName}}</view></view><view class="remind-circle" data-id="{{item.id}}" bindtap="remind"><view class="circle {{item.remind?'active':''}}">{{item.remind?'●':'○'}}</view><view class="remind-label">提醒</view></view></view></view><view wx:if="!items.length" class="empty">这里暂时没有工作。留一点时间给自己。</view></view>
- <view class="row"><view class="section">本周工作一览</view><view class="link" bindtap="schedule">完整周程 →</view></view><view class="week-strip"><view wx:for="{{weekDays}}" wx:key="date" class="week-strip-day {{item.today?'current':''}}" data-date="{{item.date}}" bindtap="schedule"><view>{{item.label}}</view><view class="day-number">{{item.day}}</view><view>{{item.count}}项</view></view></view><view class="card soft-green" bindtap="summary"><view class="section">你的每一份努力，都算数。</view><view>本周已完成 {{stats.completed}} 项工作，给认真负责的自己一点掌声。</view><view class="link">看看本周的成长 →</view></view><view class="row"><view class="section">需要你留意</view><view class="link" bindtap="archives">查看档案 →</view></view><view class="card"><view wx:for="{{followUps}}" wx:key="id" class="task" data-id="{{item.id}}" bindtap="student"><view class="task-name">学生 {{item.code}} · 待跟进</view><view class="meta">约定跟进日期 {{item.date}}</view></view><view wx:for="{{incidents}}" wx:key="id" class="task" data-id="{{item.id}}" bindtap="event"><view class="task-name">{{item.title}}</view><view class="meta">{{item.status==='open'?'正在处理':'等待复查'}} · {{item.date}}</view></view><view wx:if="unrecorded" class="task" bindtap="archives"><view class="task-name">{{unrecorded}} 场班会待确认开展情况</view><view class="meta">补全主题与内容，留下本周的教育记录。</view></view><view wx:if="!followUps.length &amp;&amp; !incidents.length &amp;&amp; !unrecorded" class="empty">暂时没有待跟进事项。</view></view>
- <view class="footer-note">本机保存 · 未连接云端 · 微信推送未配置</view>
+<view class="page page-with-dock">
+  <button wx:if="{{canGoBack}}" class="secondary small page-back" bindtap="back">‹ 返回上一页</button>
+  <view class="title">{{greetingName}}，您辛苦了。</view>
+  <view class="subtitle">把琐碎交给班助班助，把更多时间留给陪伴。</view>
+  <view class="subtitle">{{today}} · {{settings.className}} · {{settings.termName}}</view>
+
+  <view wx:if="{{clipBanner.show}}" class="clip-banner">
+    <view class="clip-banner-text" bindtap="parseClipboard">
+      <view>检测到刚复制的通知，点击让 AI 自动整理排程 →</view>
+      <view class="clip-banner-preview">{{clipBanner.preview}}</view>
+    </view>
+    <view class="clip-banner-close" bindtap="dismissClipboard">×</view>
+  </view>
+
+  <view wx:if="{{error}}" class="warning">{{error}}</view>
+  <view wx:if="{{demo}}" class="warning row">
+    <view class="min-width">正在展示示例资料，可自由体验。</view>
+    <view class="link nowrap" bindtap="clearDemo">清空示例</view>
+  </view>
+
+  <view class="card soft-green">
+    <view class="muted">每日一句 · {{quote.kind}}</view>
+    <view class="quote">{{quote.text}}</view>
+    <view class="muted">你的认真，值得被看见。</view>
+  </view>
+
+  <view wx:if="{{meetingNudge}}" class="warning row" bindtap="meeting">
+    <view class="min-width">本周班会主题还没有记录，花一分钟记下来吧。</view>
+    <view class="link nowrap">去记录 →</view>
+  </view>
+
+  <view class="stat-grid">
+    <view class="stat"><view class="stat-label">今天待办</view><view class="stat-number">{{todayCount}}</view><view class="small-text">把重要的事放在前面</view></view>
+    <view class="stat" bindtap="meetingArchives"><view class="stat-label">本周班会</view><view class="stat-number">{{weeklyMeetingCount}}</view><view class="small-text">已开展 {{weeklyMeetingHeld}} 场</view></view>
+    <view class="stat" bindtap="students"><view class="stat-label">需要跟进的学生</view><view class="stat-number">{{followUpCount}}</view><view class="small-text">每一份关注，都有回应</view></view>
+    <view class="stat" bindtap="archives"><view class="stat-label">待办结事件</view><view class="stat-number">{{openIncidentCount}}</view><view class="small-text">记录与跟进，妥善安放</view></view>
+  </view>
+
+  <view class="actions">
+    <button class="primary small" bindtap="add">＋ 新建待办</button>
+    <button class="secondary small" bindtap="import">识别通知 / 周程</button>
+    <button class="secondary small" bindtap="incident">随手记事</button>
+    <button class="secondary small" bindtap="meeting">记录班会</button>
+  </view>
+
+  <view class="row">
+    <view class="section">今日时间轴 <small>课表 + 日程</small></view>
+    <view class="link" bindtap="schedule">完整周程 →</view>
+  </view>
+  <view class="card">
+    <view wx:if="{{!hasTimetable}}" class="tl-guide" bindtap="goSettings">
+      <view>导入固定课表后，AI 将避开上课时间为您排程</view>
+      <view class="link nowrap">去导入 →</view>
+    </view>
+    <view wx:for="{{timeline}}" wx:key="key">
+      <view wx:if="{{item.kind === 'timetable'}}" class="tl-item tl-timetable">
+        <view class="tl-time">{{item.startTime}}<view class="tl-end">{{item.endTime}}</view></view>
+        <view class="min-width">
+          <view class="task-name"><text class="tl-tag">固定课表</text>{{item.title}}</view>
+          <view wx:if="{{item.location}}" class="meta">地点：{{item.location}}</view>
+        </view>
+      </view>
+      <view wx:else class="tl-item tl-work {{item.item.priority}}">
+        <view class="tl-time">{{item.startTime}}</view>
+        <view class="circle {{item.item.status==='done'?'active':''}}" data-id="{{item.item.id}}" bindtap="toggle">{{item.item.status==='done'?'✓':''}}</view>
+        <view class="min-width" data-id="{{item.item.id}}" bindtap="edit">
+          <view class="task-name {{item.item.status==='done'?'done':''}}">{{item.item.title}}</view>
+          <view class="meta">{{item.item.categoryName}} · {{item.item.priorityName}}</view>
+          <view class="tl-cal-btn" data-id="{{item.item.id}}" catchtap="exportItemToCalendar">📅 写入手机日历</view>
+        </view>
+        <view class="remind-circle" data-id="{{item.item.id}}" bindtap="remind">
+          <view class="circle {{item.item.remind?'active':''}}">{{item.item.remind?'●':'○'}}</view>
+          <view class="remind-label">提醒</view>
+        </view>
+      </view>
+    </view>
+    <view wx:if="{{!timeline.length}}" class="empty">今天暂时没有课表和日程，留一点时间给自己。</view>
+  </view>
+
+  <view class="row">
+    <view class="section">工作清单</view>
+    <view class="link" bindtap="sort">{{sort==='time'?'按时间排序':'按轻重缓急'}} ⇅</view>
+  </view>
+  <view class="tabs">
+    <view class="tab {{tab==='today'?'selected':''}}" data-tab="today" bindtap="tab">今天</view>
+    <view class="tab {{tab==='overdue'?'selected':''}}" data-tab="overdue" bindtap="tab">逾期 {{overdueCount}}</view>
+    <view class="tab {{tab==='all'?'selected':''}}" data-tab="all" bindtap="tab">全部待办</view>
+    <view class="tab {{tab==='done'?'selected':''}}" data-tab="done" bindtap="tab">已完成</view>
+  </view>
+  <view class="card">
+    <view wx:for="{{items}}" wx:key="id" class="task">
+      <view class="row">
+        <view class="circle {{item.status==='done'?'active':''}}" data-id="{{item.id}}" bindtap="toggle">{{item.status==='done'?'✓':''}}</view>
+        <view class="min-width" data-id="{{item.id}}" bindtap="edit">
+          <view class="task-name {{item.status==='done'?'done':''}}">{{item.title}}</view>
+          <view class="meta">{{item.date || '待安排日期'}} {{item.time || '全天'}} · {{item.categoryName}}</view>
+          <view class="badge {{item.priority==='high'?'high':''}}">{{item.priorityName}}</view>
+        </view>
+        <view class="remind-circle" data-id="{{item.id}}" bindtap="remind">
+          <view class="circle {{item.remind?'active':''}}">{{item.remind?'●':'○'}}</view>
+          <view class="remind-label">提醒</view>
+        </view>
+      </view>
+    </view>
+    <view wx:if="{{!items.length}}" class="empty">这里暂时没有工作。留一点时间给自己。</view>
+  </view>
+
+  <view class="row">
+    <view class="section">本周工作一览</view>
+    <view class="link" bindtap="schedule">完整周程 →</view>
+  </view>
+  <view class="week-strip">
+    <view wx:for="{{weekDays}}" wx:key="date" class="week-strip-day {{item.today?'current':''}}" data-date="{{item.date}}" bindtap="schedule">
+      <view>{{item.label}}</view>
+      <view class="day-number">{{item.day}}</view>
+      <view>{{item.count}}项</view>
+    </view>
+  </view>
+
+  <view class="card soft-green" bindtap="summary">
+    <view class="section">你的每一份努力，都算数。</view>
+    <view>本周已完成 {{stats.completed}} 项工作，给认真负责的自己一点掌声。</view>
+    <view class="link">看看本周的成长 →</view>
+  </view>
+
+  <view class="row">
+    <view class="section">需要你留意</view>
+    <view class="link" bindtap="archives">查看档案 →</view>
+  </view>
+  <view class="card">
+    <view wx:for="{{followUps}}" wx:key="id" class="task" data-id="{{item.id}}" bindtap="student">
+      <view class="task-name">学生 {{item.code}} · 待跟进</view>
+      <view class="meta">约定跟进日期 {{item.date}}</view>
+    </view>
+    <view wx:for="{{incidents}}" wx:key="id" class="task" data-id="{{item.id}}" bindtap="event">
+      <view class="task-name">{{item.title}}</view>
+      <view class="meta">{{item.status==='open'?'正在处理':'等待复查'}} · {{item.date}}</view>
+    </view>
+    <view wx:if="{{unrecorded}}" class="task" bindtap="archives">
+      <view class="task-name">{{unrecorded}} 场班会待确认开展情况</view>
+      <view class="meta">补全主题与内容，留下本周的教育记录。</view>
+    </view>
+    <view wx:if="{{!followUps.length && !incidents.length && !unrecorded}}" class="empty">暂时没有待跟进事项。</view>
+  </view>
+
+  <view class="footer-note">{{syncLabel}}</view>
 </view>
+
+<view class="input-dock">
+  <button class="dock-icon-btn" bindtap="openAttachMenu">📎</button>
+  <input
+    class="dock-input"
+    value="{{dockText}}"
+    bindinput="onDockInput"
+    confirm-type="send"
+    bindconfirm="sendDockText"
+    placeholder="输入一句安排，AI 自动找空课排程…"
+  />
+  <button wx:if="{{dockText}}" class="dock-send-btn" bindtap="sendDockText">发送</button>
+  <button wx:else class="dock-icon-btn" bindtap="voicePlaceholder">🎤</button>
+</view>
+
+<agent-drawer
+  visible="{{drawerVisible}}"
+  loading="{{drawerLoading}}"
+  loadingText="{{drawerLoadingText}}"
+  error="{{drawerError}}"
+  session="{{drawerSession}}"
+  refineBusy="{{drawerRefineBusy}}"
+  confirming="{{drawerConfirming}}"
+  done="{{drawerDone}}"
+  confirmedCount="{{drawerConfirmedCount}}"
+  confirmedItems="{{drawerConfirmedItems}}"
+  bind:close="closeDrawer"
+  bind:refine="onDrawerRefine"
+  bind:confirm="onDrawerConfirm"
+/>

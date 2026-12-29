@@ -6,17 +6,18 @@ import {getPlan,savePlan} from './store.mjs';
 import {
  getTeacherWorkspace,saveTeacherWorkspace,getTeacherProfile,saveTeacherProfile,
  createAgentSession,getAgentSession,updateAgentSession,confirmAgentSession,listUpcomingTeacherReminders,
+ listUnprocessedHabitFeedback,applyHabitSummaryUpdate,
 } from './teacher-store.mjs';
 import {beginUsage,finishUsage,getUsage} from './usage.mjs';
 import {getAccess,reserveAI,createLinkTicket,transaction,redeemInvite} from './access.mjs';
 import {exchangeCode,loginWeChat,wechatConfigured} from './wechat.mjs';
 import {llmResponse} from '../lib/llm-service.ts';
 import {teacherLlmResponse,teacherVlmResponse,teacherPdfResponse} from '../lib/teacher-llm-service.ts';
-import {runTeacherAgentIngest,runTeacherAgentRefine,parseTimetableInput} from '../lib/teacher-agent-service.ts';
+import {runTeacherAgentIngest,runTeacherAgentRefine,parseTimetableInput,summarizeTeacherHabits} from '../lib/teacher-agent-service.ts';
 import {teacherToday} from '../lib/teacher.ts';
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.json':'application/json'};
 const AGENT_INPUT_TYPES=new Set(['text','clipboard','image','pdf','voice']);
-export async function makeServer({db,env=process.env,staticRoot=resolve('dist-local'),invokeLLM=llmResponse,invokeTeacherLLM=teacherLlmResponse,invokeTeacherVLM=teacherVlmResponse,invokeTeacherPDF=teacherPdfResponse,invokeTeacherAgentIngest=runTeacherAgentIngest,invokeTeacherAgentRefine=runTeacherAgentRefine,invokeTimetableParse=parseTimetableInput,exchangeWechat=exchangeCode}){
+export async function makeServer({db,env=process.env,staticRoot=resolve('dist-local'),invokeLLM=llmResponse,invokeTeacherLLM=teacherLlmResponse,invokeTeacherVLM=teacherVlmResponse,invokeTeacherPDF=teacherPdfResponse,invokeTeacherAgentIngest=runTeacherAgentIngest,invokeTeacherAgentRefine=runTeacherAgentRefine,invokeTimetableParse=parseTimetableInput,invokeSummarizeHabits=summarizeTeacherHabits,exchangeWechat=exchangeCode}){
  const origin=env.APP_ORIGIN||'http://127.0.0.1:8080';
  const originURL=new URL(origin);
  if(originURL.origin!==origin)throw new Error('APP_ORIGIN must be an origin without a trailing slash');
@@ -131,6 +132,21 @@ export async function makeServer({db,env=process.env,staticRoot=resolve('dist-lo
       if(usageId)try{await finishUsage(db,usageId,status,Date.now()-started,usage);}catch{console.error('AI usage finalization unavailable; pending record retained');}
      }
     };
+    if(path==='/api/teacher/profile/refresh-habits'&&req.method==='POST'){
+     const profile=await getTeacherProfile(db,user.id);
+     const feedbackRows=await listUnprocessedHabitFeedback(db,user.id,30);
+     if(!feedbackRows.length)return json(res,200,{updated:false,habitSummary:profile.habitSummary,processedCount:0,profile});
+     if(!take(`ai:${user.id}`,10))return json(res,429,{error:'AI 请求过于频繁，请稍后重试'});
+     const model=env.BOYU_TEACHER_MODEL||env.BOYU_MODEL||'kimi-k3';
+     return await runMeteredAI({
+      vision:false,operation:'teacher_habit_summary',model,
+      fn:async observe=>{
+       const summarized=await invokeSummarizeHabits({currentSummary:profile.habitSummary,feedbackRows,env,observe});
+       const updatedProfile=await applyHabitSummaryUpdate(db,user.id,summarized.habitSummary,feedbackRows.map(row=>row.id));
+       return {status:200,body:{updated:true,habitSummary:updatedProfile.habitSummary,processedCount:feedbackRows.length,profile:updatedProfile,model:summarized.model}};
+      },
+     });
+    }
     if(path==='/api/teacher/timetable/parse'&&req.method==='POST'){
      if(!take(`ai:${user.id}`,10))return json(res,429,{error:'AI 请求过于频繁，请稍后重试'});
      const data=await body(req,12100000);

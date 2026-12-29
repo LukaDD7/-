@@ -1,0 +1,122 @@
+<view wx:if="{{visible}}" class="drawer-mask" bindtap="close">
+  <view class="drawer-panel" catchtap="noop">
+    <view class="drawer-head">
+      <view class="drawer-title">AI 智能整理与确认</view>
+      <view class="drawer-close" bindtap="close">关闭</view>
+    </view>
+
+    <scroll-view scroll-y class="drawer-body">
+      <view wx:if="{{loading}}" class="drawer-loading">
+        <view class="drawer-spinner"></view>
+        <view class="drawer-loading-text">{{loadingText}}</view>
+        <view class="drawer-loading-sub">确认前不会写入正式日程</view>
+      </view>
+
+      <block wx:elif="{{done}}">
+        <view class="drawer-done">
+          <view class="drawer-done-icon">✓</view>
+          <view class="drawer-done-title">已加入 {{confirmedCount}} 项日程并开启提醒</view>
+          <view class="drawer-done-sub">已同步云端工作台，并在到达提醒时间前尝试推送。</view>
+          <button class="drawer-cal-btn" bindtap="syncToPhoneCalendar">同步到手机系统日历</button>
+          <button class="drawer-ghost-btn" bindtap="close">返回工作台</button>
+        </view>
+      </block>
+
+      <block wx:else>
+        <view wx:if="{{error}}" class="drawer-error">{{error}}</view>
+
+        <view wx:if="{{summary}}" class="drawer-summary">
+          <view class="drawer-summary-tag">AI 规划说明</view>
+          <view class="drawer-summary-text">{{summary}}</view>
+        </view>
+
+        <view wx:if="{{questions.length}}" class="drawer-questions">
+          <view wx:for="{{questions}}" wx:key="id" class="q-card">
+            <view class="q-prompt">{{item.prompt}} <text wx:if="{{item.resolved}}" class="q-done">已处理</text></view>
+            <view class="q-options">
+              <button
+                wx:for="{{item.options}}"
+                wx:for-item="opt"
+                wx:key="action"
+                class="q-pill {{item.selectedAction === opt.action ? 'active' : ''}}"
+                data-question-id="{{item.id}}"
+                data-target-temp-id="{{item.targetTempId}}"
+                data-action="{{opt.action}}"
+                disabled="{{refineBusy || confirming}}"
+                bindtap="tapOption"
+              >{{opt.label}}</button>
+            </view>
+          </view>
+        </view>
+
+        <view class="drawer-section-label">待确认草稿（{{localDrafts.length}} 项）</view>
+        <view wx:if="{{!localDrafts.length}}" class="drawer-empty">当前没有待确认草稿，请重新整理或用下方输入条补充说明。</view>
+
+        <view wx:for="{{localDrafts}}" wx:key="tempId" class="d-card">
+          <view class="d-head">
+            <view class="d-cat">{{item.categoryName}}</view>
+            <view wx:if="{{item.needsReview}}" class="d-review">待核对</view>
+            <view class="d-del" data-index="{{index}}" bindtap="removeDraft">删除</view>
+          </view>
+
+          <input
+            class="d-title-input"
+            value="{{item.title}}"
+            data-index="{{index}}"
+            data-field="title"
+            bindinput="editField"
+            placeholder="请输入事项标题"
+          />
+
+          <view wx:if="{{item.hasConflicts}}" class="d-conflict">
+            <view wx:for="{{item.conflicts}}" wx:for-item="c" wx:key="refId" class="d-conflict-line">⚠ {{c.message}}</view>
+          </view>
+
+          <view wx:if="{{item.reason}}" class="d-reason">排程建议：{{item.reason}}</view>
+
+          <view class="d-row">
+            <picker mode="date" value="{{item.date}}" data-index="{{index}}" data-field="date" bindchange="editField" class="d-picker-wrap">
+              <view class="d-picker">📅 {{item.date || '待定日期'}}</view>
+            </picker>
+            <picker mode="time" value="{{item.time || '09:00'}}" data-index="{{index}}" data-field="time" bindchange="editField" class="d-picker-wrap">
+              <view class="d-picker">🕒 {{item.time || '全天'}}</view>
+            </picker>
+          </view>
+
+          <view class="d-row d-remind-row">
+            <view class="d-remind-left">
+              <switch color="#315b47" checked="{{item.remind}}" data-index="{{index}}" bindchange="toggleRemind" />
+              <picker range="{{remindOptions}}" range-key="label" value="{{item.remindIndex}}" data-index="{{index}}" bindchange="pickRemindBefore">
+                <view class="d-remind-text">{{item.remind ? item.remindLabel + ' ▾' : '不提醒'}}</view>
+              </picker>
+            </view>
+            <view wx:if="{{item.location}}" class="d-location">📍 {{item.location}}</view>
+          </view>
+
+          <view wx:if="{{item.notes}}" class="d-notes">{{item.notes}}</view>
+        </view>
+      </block>
+    </scroll-view>
+
+    <view wx:if="{{!loading && !done && session}}" class="drawer-footer">
+      <view class="refine-bar">
+        <input
+          class="refine-input"
+          value="{{refineInput}}"
+          bindinput="onRefineInput"
+          confirm-type="send"
+          bindconfirm="sendRefine"
+          placeholder="还想怎么调？例如：周三上午调课，挪到周二下午"
+          disabled="{{refineBusy || confirming}}"
+        />
+        <button class="refine-send" bindtap="sendRefine" loading="{{refineBusy}}" disabled="{{refineBusy || confirming}}">微调</button>
+      </view>
+      <button
+        class="drawer-confirm-btn"
+        bindtap="confirmAll"
+        loading="{{confirming}}"
+        disabled="{{confirming || refineBusy || !localDrafts.length}}"
+      >确认加入日程并提醒</button>
+    </view>
+  </view>
+</view>

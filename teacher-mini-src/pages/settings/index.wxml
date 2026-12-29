@@ -1,6 +1,191 @@
-<view class="page"><button class="secondary small page-back" bindtap="back">‹ 返回上一页</button><view class="eyebrow">MY WORKSPACE</view><view class="title">让工作台，更适合你。</view><view class="subtitle">班助班助 · 班主任工作平台 · 本地体验版</view><view wx:if="error" class="warning">{{error}}</view>
- <view class="card"><view class="section">班级与学期</view><view class="field"><text class="field-label">教师称呼</text><input class="input" value="{{form.teacherName}}" data-field="teacherName" bindinput="input" maxlength="40"/></view><view class="field-row"><view class="field"><text class="field-label">班级名称</text><input class="input" value="{{form.className}}" data-field="className" bindinput="input" maxlength="60"/></view><view class="field"><text class="field-label">学期名称</text><input class="input" value="{{form.termName}}" data-field="termName" bindinput="input" maxlength="60"/></view></view><view class="field"><text class="field-label">学期起始日期</text><picker mode="date" value="{{form.termStart}}" data-field="termStart" bindchange="input"><view class="picker">{{form.termStart}} ▾</view></picker><view class="form-note">用于计算校历周次。</view></view></view>
- <view class="card"><view class="section">班会记录提醒偏好</view><view class="field-row"><view class="field"><text class="field-label">提醒日期</text><picker range="{{weekdays}}" range-key="label" value="{{dayIndex}}" bindchange="day"><view class="picker">{{weekdays[dayIndex].label}} ▾</view></picker></view><view class="field"><text class="field-label">提醒时间</text><picker mode="time" value="{{form.meetingReminderTime}}" data-field="meetingReminderTime" bindchange="input"><view class="picker">{{form.meetingReminderTime}} ▾</view></picker></view></view><view class="field-row"><view class="field"><text class="field-label">免打扰开始</text><picker mode="time" value="{{form.quietStart}}" data-field="quietStart" bindchange="input"><view class="picker">{{form.quietStart}} ▾</view></picker></view><view class="field"><text class="field-label">免打扰结束</text><picker mode="time" value="{{form.quietEnd}}" data-field="quietEnd" bindchange="input"><view class="picker">{{form.quietEnd}} ▾</view></picker></view></view><view class="form-note">已记录本周主题后，工作台不再提示补录。以上设置保存偏好，微信定时推送尚未接入。</view></view><button class="primary" style="width:100%" bindtap="save">保存工作台设置</button>
- <view class="card"><view class="section">AI 通知整理</view><view class="summary-copy">仅主动提交的通知文字或图片和日期基准会发送至模型服务；教师工作、学生和事件资料仍保存在本机。本机规则整理无需登录。</view><view class="form-note">{{!aiConfigured?'HTTPS AI 服务尚未配置':signedIn?'微信账号已登录':'配置已就绪，使用 AI 前需登录'}}</view><button wx:if="{{signedIn}}" class="secondary" bindtap="logout">退出 AI 账号</button><button wx:else class="secondary" bindtap="login">微信登录 / 查看配置状态</button></view>
- <view class="card"><view class="section">微信提醒接入状态</view><view class="warning">未连接发送后台 · 当前不会主动发送微信消息</view><view class="summary-copy">小程序订阅消息与公众号服务号提醒是两个接入渠道。此版本提供订阅授权入口；公众号关联和后台定时发送需要单独配置。</view><view class="field"><text class="field-label">小程序订阅消息模板 ID（公开标识）</text><input class="input" value="{{templateId}}" bindinput="template" placeholder="配置后可测试用户订阅授权" maxlength="100"/></view><button class="secondary" bindtap="subscribe">检查 / 申请本次订阅授权</button><view class="form-note">授权结果不代表提醒已发送。AppSecret 等服务端密钥不得填入小程序。</view></view>
- <view class="card"><view class="section">资料与备份</view><view class="summary-copy">资料保存在本机，未连接云端。更换设备、清理微信缓存或删除小程序可能造成资料丢失，请定期导出备份。学生资料使用代号，导出文件请妥善保存。</view><view class="actions"><button class="secondary" bindtap="export">导出完整 JSON 备份</button><button class="secondary" bindtap="import">导入备份</button></view><view class="form-note">与网页版共用资料格式，可通过备份迁移。导入前会校验并请你确认替换。</view></view><view class="card"><view class="section">每日关怀内容</view><view class="summary-copy">当前审核句库 {{quoteCount}} 句，已展示 {{shownQuotes}} 句。按本机展示历史优先选择未读内容，同一天保持同一句。内容库需要持续补充。</view></view><view class="actions"><button class="secondary half" bindtap="restoreDemo">恢复示例资料</button><button class="danger half" bindtap="clear">清空本机资料</button></view><view class="footer-note">班助班助 · 把日常整理好，把关心留下来。</view></view>
+<view class="page">
+  <button class="secondary small page-back" bindtap="back">‹ 返回上一页</button>
+  <view class="eyebrow">MY WORKSPACE</view>
+  <view class="title">让工作台，更适合你。</view>
+  <view class="subtitle">班助班助 · 教师智能工作台</view>
+  <view wx:if="{{error}}" class="warning">{{error}}</view>
+
+  <view class="card">
+    <view class="section">教学画像与习惯</view>
+    <view class="form-note">AI 将根据身份标签自动过滤无关年级/学科通知，并避开固定课表安排筹备任务。</view>
+
+    <view class="field">
+      <text class="field-label">教师身份标签</text>
+      <view>
+        <view
+          wx:for="{{rolePresetOptions}}"
+          wx:key="tag"
+          class="tag-chip {{item.selected?'selected':''}}"
+          data-index="{{index}}"
+          bindtap="togglePresetTag"
+        >{{item.tag}}</view>
+      </view>
+      <view wx:if="{{customTags.length}}" style="margin-top:8rpx">
+        <view
+          wx:for="{{customTags}}"
+          wx:key="*this"
+          class="tag-chip selected"
+          data-index="{{index}}"
+          bindtap="removeCustomTag"
+        >{{item}} ×</view>
+      </view>
+      <view class="row" style="margin-top:10rpx">
+        <input class="input min-width" value="{{customTagInput}}" bindinput="onCustomTagInput" placeholder="自定义标签（如：教研组长）" maxlength="20" />
+        <button class="secondary small nowrap" bindtap="addCustomTag">添加</button>
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field-label">固定课表管理（共 {{fixedTimetable.length}} 节）</text>
+      <view class="actions" style="margin-top:8rpx;margin-bottom:14rpx">
+        <button class="secondary small" loading="{{timetableBusy}}" disabled="{{timetableBusy}}" bindtap="parseTimetableFromImage">拍照/选图导入</button>
+        <button class="secondary small" loading="{{timetableBusy}}" disabled="{{timetableBusy}}" bindtap="parseTimetableFromPdf">微信 PDF 导入</button>
+        <button class="secondary small" bindtap="togglePasteTimetable">粘贴文本解析</button>
+      </view>
+
+      <view wx:if="{{showPasteTimetable}}" class="import-card">
+        <textarea class="input" style="min-height:140rpx" value="{{timetablePasteText}}" bindinput="onTimetablePasteInput" placeholder="例如：周一 08:00-08:45 初二数学 302教室" />
+        <button class="primary small" style="margin-top:12rpx" loading="{{timetableBusy}}" disabled="{{timetableBusy}}" bindtap="parseTimetableFromText">AI 解析课表</button>
+      </view>
+
+      <view wx:if="{{parsedSlotsPreview.length}}" class="import-card">
+        <view class="section" style="font-size:26rpx">识别到 {{parsedSlotsPreview.length}} 节课程，请核对</view>
+        <view wx:for="{{parsedSlotsPreview}}" wx:key="id" class="tt-slot-row">
+          <view class="min-width">{{item.weekdayLabel}} {{item.startTime}}-{{item.endTime}} · {{item.title}} {{item.location || ''}}</view>
+        </view>
+        <view class="actions">
+          <button class="primary small" bindtap="applyParsedTimetable">确认合并保存</button>
+          <button class="secondary small" bindtap="cancelParsedTimetable">取消</button>
+        </view>
+      </view>
+
+      <view wx:for="{{timetableGroups}}" wx:key="weekday" class="tt-day-card">
+        <view class="tt-day-title">{{item.label}}</view>
+        <view wx:if="{{!item.slots.length}}" class="small-text">暂无固定课程</view>
+        <view wx:for="{{item.slots}}" wx:for-item="slot" wx:key="id" class="tt-slot-row">
+          <view class="min-width">{{slot.startTime}}-{{slot.endTime}} · {{slot.title}}{{slot.location?'（'+slot.location+'）':''}}</view>
+          <view class="link nowrap" data-id="{{slot.id}}" bindtap="removeSlot">删除</view>
+        </view>
+      </view>
+
+      <view class="import-card">
+        <view class="field-label">手动新增单节固定课</view>
+        <view class="field-row">
+          <picker range="{{weekdays}}" range-key="label" value="{{newSlot.weekdayIndex}}" data-field="weekdayIndex" bindchange="slotField">
+            <view class="picker">{{weekdays[newSlot.weekdayIndex].label}} ▾</view>
+          </picker>
+          <input class="input" value="{{newSlot.location}}" data-field="location" bindinput="slotField" placeholder="教室（可选）" />
+        </view>
+        <view class="field-row" style="margin-top:12rpx">
+          <picker mode="time" value="{{newSlot.startTime}}" data-field="startTime" bindchange="slotField">
+            <view class="picker">开始 {{newSlot.startTime}}</view>
+          </picker>
+          <picker mode="time" value="{{newSlot.endTime}}" data-field="endTime" bindchange="slotField">
+            <view class="picker">结束 {{newSlot.endTime}}</view>
+          </picker>
+        </view>
+        <view class="row" style="margin-top:12rpx">
+          <input class="input min-width" value="{{newSlot.title}}" data-field="title" bindinput="slotField" placeholder="课程名称，如 初二数学(3班)" />
+          <button class="secondary small nowrap" bindtap="addManualSlot">加入</button>
+        </view>
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field-label">作息与排程偏好</text>
+      <view class="field-row">
+        <view class="field"><text class="small-text">到校时间</text><picker mode="time" value="{{prefs.workStart}}" data-field="workStart" bindchange="prefInput"><view class="picker">{{prefs.workStart}}</view></picker></view>
+        <view class="field"><text class="small-text">离校时间</text><picker mode="time" value="{{prefs.workEnd}}" data-field="workEnd" bindchange="prefInput"><view class="picker">{{prefs.workEnd}}</view></picker></view>
+      </view>
+      <view class="field-row">
+        <view class="field"><text class="small-text">午休开始</text><picker mode="time" value="{{prefs.lunchStart}}" data-field="lunchStart" bindchange="prefInput"><view class="picker">{{prefs.lunchStart}}</view></picker></view>
+        <view class="field"><text class="small-text">午休结束</text><picker mode="time" value="{{prefs.lunchEnd}}" data-field="lunchEnd" bindchange="prefInput"><view class="picker">{{prefs.lunchEnd}}</view></picker></view>
+      </view>
+      <view class="field-row">
+        <view class="field"><text class="small-text">默认提前提醒</text><picker range="{{remindOptions}}" range-key="label" value="{{remindIndex}}" bindchange="pickDefaultRemind"><view class="picker">{{remindOptions[remindIndex].label}} ▾</view></picker></view>
+        <view class="field"><text class="small-text">事务缓冲（分钟）</text><input class="input" type="number" value="{{prefs.bufferMinutes}}" data-field="bufferMinutes" bindinput="prefInput" /></view>
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="field-label">AI 记住的我的习惯（可手动编辑）</text>
+      <textarea class="input" style="min-height:150rpx" value="{{habitSummary}}" bindinput="onHabitInput" maxlength="800" placeholder="例如：偏好周二、周四下午空课准备班会；家长会习惯提前1小时提醒。" />
+      <view class="actions">
+        <button class="secondary small" loading="{{habitBusy}}" disabled="{{habitBusy}}" bindtap="refreshHabits">根据近期调整刷新 AI 总结</button>
+      </view>
+    </view>
+
+    <button class="primary" style="width:100%" loading="{{profileBusy}}" disabled="{{profileBusy}}" bindtap="saveProfile">保存教学画像与课表</button>
+  </view>
+
+  <view class="card">
+    <view class="section">云端同步与即将提醒</view>
+    <view class="summary-copy">{{syncInfo.label}}</view>
+    <view wx:if="{{syncInfo.lastSyncedAt}}" class="form-note">最近同步：{{syncInfo.lastSyncedAt}}</view>
+    <view class="form-note">未来待发微信提醒：{{reminderCount}} 条</view>
+    <view wx:for="{{remindersPreview}}" wx:key="id" class="small-text" style="margin-top:6rpx">• {{item.eventTimeText}} · {{item.title}}</view>
+    <view class="actions">
+      <button class="secondary small" loading="{{syncBusy}}" disabled="{{syncBusy}}" bindtap="syncNow">立即同步</button>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="section">班级与学期</view>
+    <view class="field"><text class="field-label">教师称呼</text><input class="input" value="{{form.teacherName}}" data-field="teacherName" bindinput="input" maxlength="40"/></view>
+    <view class="field-row">
+      <view class="field"><text class="field-label">班级名称</text><input class="input" value="{{form.className}}" data-field="className" bindinput="input" maxlength="60"/></view>
+      <view class="field"><text class="field-label">学期名称</text><input class="input" value="{{form.termName}}" data-field="termName" bindinput="input" maxlength="60"/></view>
+    </view>
+    <view class="field"><text class="field-label">学期起始日期</text><picker mode="date" value="{{form.termStart}}" data-field="termStart" bindchange="input"><view class="picker">{{form.termStart}} ▾</view></picker><view class="form-note">用于计算校历周次。</view></view>
+  </view>
+
+  <view class="card">
+    <view class="section">班会记录提醒偏好</view>
+    <view class="field-row">
+      <view class="field"><text class="field-label">提醒日期</text><picker range="{{weekdays}}" range-key="label" value="{{dayIndex}}" bindchange="day"><view class="picker">{{weekdays[dayIndex].label}} ▾</view></picker></view>
+      <view class="field"><text class="field-label">提醒时间</text><picker mode="time" value="{{form.meetingReminderTime}}" data-field="meetingReminderTime" bindchange="input"><view class="picker">{{form.meetingReminderTime}} ▾</view></picker></view>
+    </view>
+    <view class="field-row">
+      <view class="field"><text class="field-label">免打扰开始</text><picker mode="time" value="{{form.quietStart}}" data-field="quietStart" bindchange="input"><view class="picker">{{form.quietStart}} ▾</view></picker></view>
+      <view class="field"><text class="field-label">免打扰结束</text><picker mode="time" value="{{form.quietEnd}}" data-field="quietEnd" bindchange="input"><view class="picker">{{form.quietEnd}} ▾</view></picker></view>
+    </view>
+    <view class="form-note">已记录本周主题后，工作台不再提示补录。</view>
+  </view>
+  <button class="primary" style="width:100%" bindtap="save">保存工作台设置</button>
+
+  <view class="card">
+    <view class="section">AI 通知整理账号</view>
+    <view class="summary-copy">仅主动提交的通知文字/图片/PDF 和日期基准会发送至模型服务；本机规则整理无需登录。</view>
+    <view class="form-note">{{!aiConfigured?'AI 服务尚未配置':signedIn?'微信账号已登录':'配置已就绪，使用 AI 前需登录'}}</view>
+    <button wx:if="{{signedIn}}" class="secondary" bindtap="logout">退出 AI 账号</button>
+    <button wx:else class="secondary" bindtap="login">微信登录 / 查看配置状态</button>
+  </view>
+
+  <view class="card">
+    <view class="section">微信提醒接入状态</view>
+    <view class="summary-copy">配置小程序订阅模板 ID 后，确认日程时会同步请求本次订阅授权，并由云端定时任务尝试推送；也可写入手机系统日历作为双保险。</view>
+    <view class="field"><text class="field-label">小程序订阅消息模板 ID（公开标识）</text><input class="input" value="{{templateId}}" bindinput="template" placeholder="配置后可测试用户订阅授权" maxlength="100"/></view>
+    <button class="secondary" bindtap="subscribe">检查 / 申请本次订阅授权</button>
+    <view class="form-note">AppSecret 等服务端密钥不得填入小程序。</view>
+  </view>
+
+  <view class="card">
+    <view class="section">资料与备份</view>
+    <view class="summary-copy">本地缓存支持秒开与离线查看；登录后自动与云端工作台双向同步。学生资料使用代号，导出文件请妥善保存。</view>
+    <view class="actions">
+      <button class="secondary" bindtap="export">导出完整 JSON 备份</button>
+      <button class="secondary" bindtap="import">导入备份</button>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="section">每日关怀内容</view>
+    <view class="summary-copy">当前审核句库 {{quoteCount}} 句，已展示 {{shownQuotes}} 句。同一天保持同一句。</view>
+  </view>
+
+  <view class="actions">
+    <button class="secondary half" bindtap="restoreDemo">恢复示例资料</button>
+    <button class="danger half" bindtap="clear">清空本机资料</button>
+  </view>
+  <view class="footer-note">班助班助 · 把日常整理好，把关心留下来。</view>
+</view>

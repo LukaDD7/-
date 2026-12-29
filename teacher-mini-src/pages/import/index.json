@@ -1,1 +1,6 @@
-{"navigationBarTitleText":"识别通知与周程"}
+{
+  "navigationBarTitleText": "识别通知与周程",
+  "usingComponents": {
+    "agent-drawer": "../../components/agent-drawer/index"
+  }
+}

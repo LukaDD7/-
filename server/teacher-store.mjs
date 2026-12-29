@@ -432,3 +432,41 @@ export async function listUpcomingTeacherReminders(db, userId, { limit = 50 } = 
     })),
   };
 }
+
+export async function listUnprocessedHabitFeedback(db, userId, limit = 30) {
+  const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 30;
+  const { rows } = await db.query(
+    `SELECT id, event_category, ai_suggested, user_final, created_at
+     FROM teacher_habit_feedback
+     WHERE user_id=$1 AND processed=false
+     ORDER BY created_at DESC, id DESC
+     LIMIT $2`,
+    [userId, safeLimit],
+  );
+  return rows.map(row => ({
+    id: row.id,
+    eventCategory: row.event_category,
+    aiSuggested: row.ai_suggested,
+    userFinal: row.user_final,
+    createdAt: row.created_at,
+  }));
+}
+
+export async function applyHabitSummaryUpdate(db, userId, habitSummary, feedbackIds) {
+  const summary = typeof habitSummary === 'string' ? habitSummary.slice(0, 800) : '';
+  return transaction(db, async client => {
+    await client.query(
+      `INSERT INTO teacher_profiles(user_id, role_tags, fixed_timetable, preferences, habit_summary, updated_at)
+       VALUES($1, '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, $2, now())
+       ON CONFLICT(user_id) DO UPDATE SET habit_summary=EXCLUDED.habit_summary, updated_at=now()`,
+      [userId, summary],
+    );
+    if (Array.isArray(feedbackIds) && feedbackIds.length) {
+      await client.query(
+        'UPDATE teacher_habit_feedback SET processed=true WHERE user_id=$1 AND id = ANY($2::bigint[])',
+        [userId, feedbackIds],
+      );
+    }
+    return getTeacherProfile(client, userId);
+  });
+}
