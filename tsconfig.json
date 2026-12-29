@@ -47,7 +47,9 @@
     "lib/cloud-sync.ts",
     "components/cloud-gate.tsx",
     "hooks/use-plan-storage.ts",
-    "lib/pdf-worker.d.ts"
+    "lib/pdf-worker.d.ts",
+    "lib/teacher-scheduler.ts",
+    "lib/teacher-agent-service.ts"
   ],
   "exclude": [
     "node_modules",

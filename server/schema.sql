@@ -79,3 +79,61 @@ ALTER TABLE shixu_daily_ai ADD COLUMN IF NOT EXISTS vlm_used_count integer NOT N
 CREATE TABLE IF NOT EXISTS shixu_daily_ai_budget (
  day date PRIMARY KEY, used_count integer NOT NULL DEFAULT 0
 );
+-- Sprint 1: Teacher cloud workspace, profile, agent sessions, reminders, and habit feedback.
+CREATE TABLE IF NOT EXISTS teacher_workspaces (
+ user_id uuid PRIMARY KEY REFERENCES shixu_users(id) ON DELETE CASCADE,
+ revision integer NOT NULL DEFAULT 1,
+ state_json jsonb NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS teacher_profiles (
+ user_id uuid PRIMARY KEY REFERENCES shixu_users(id) ON DELETE CASCADE,
+ role_tags jsonb NOT NULL DEFAULT '[]'::jsonb,
+ fixed_timetable jsonb NOT NULL DEFAULT '[]'::jsonb,
+ preferences jsonb NOT NULL DEFAULT '{}'::jsonb,
+ habit_summary text NOT NULL DEFAULT '',
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS teacher_agent_sessions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id uuid NOT NULL REFERENCES shixu_users(id) ON DELETE CASCADE,
+ input_type text NOT NULL CHECK (input_type IN ('text','clipboard','image','pdf','voice')),
+ normalized_text text NOT NULL,
+ summary text NOT NULL DEFAULT '',
+ initial_drafts_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+ drafts_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+ questions_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+ status text NOT NULL DEFAULT 'clarifying' CHECK (status IN ('clarifying','confirmed','discarded')),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL DEFAULT (now() + interval '24 hours')
+);
+ALTER TABLE teacher_agent_sessions ADD COLUMN IF NOT EXISTS initial_drafts_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+CREATE INDEX IF NOT EXISTS teacher_agent_sessions_expiry ON teacher_agent_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS teacher_agent_sessions_user ON teacher_agent_sessions(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS teacher_reminder_jobs (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id uuid NOT NULL REFERENCES shixu_users(id) ON DELETE CASCADE,
+ item_id text NOT NULL,
+ title text NOT NULL,
+ event_time_text text NOT NULL,
+ location text NOT NULL DEFAULT '',
+ trigger_at timestamptz NOT NULL,
+ status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sending','sent','failed','cancelled')),
+ retry_count integer NOT NULL DEFAULT 0,
+ last_error text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS teacher_reminder_jobs_due ON teacher_reminder_jobs(status, trigger_at);
+CREATE INDEX IF NOT EXISTS teacher_reminder_jobs_user_item ON teacher_reminder_jobs(user_id, item_id);
+CREATE TABLE IF NOT EXISTS teacher_habit_feedback (
+ id bigserial PRIMARY KEY,
+ user_id uuid NOT NULL REFERENCES shixu_users(id) ON DELETE CASCADE,
+ event_category text NOT NULL,
+ ai_suggested jsonb NOT NULL,
+ user_final jsonb NOT NULL,
+ processed boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS teacher_habit_feedback_user ON teacher_habit_feedback(user_id, processed, created_at DESC);

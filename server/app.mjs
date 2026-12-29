@@ -3,13 +3,20 @@ import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
 import {hashPassword,verifyPassword,normalizeEmail,authenticatedUser,createSession,sessionToken,tokenHash} from './auth.mjs';
 import {getPlan,savePlan} from './store.mjs';
+import {
+ getTeacherWorkspace,saveTeacherWorkspace,getTeacherProfile,saveTeacherProfile,
+ createAgentSession,getAgentSession,updateAgentSession,confirmAgentSession,listUpcomingTeacherReminders,
+} from './teacher-store.mjs';
 import {beginUsage,finishUsage,getUsage} from './usage.mjs';
 import {getAccess,reserveAI,createLinkTicket,transaction,redeemInvite} from './access.mjs';
 import {exchangeCode,loginWeChat,wechatConfigured} from './wechat.mjs';
 import {llmResponse} from '../lib/llm-service.ts';
 import {teacherLlmResponse,teacherVlmResponse,teacherPdfResponse} from '../lib/teacher-llm-service.ts';
+import {runTeacherAgentIngest,runTeacherAgentRefine,parseTimetableInput} from '../lib/teacher-agent-service.ts';
+import {teacherToday} from '../lib/teacher.ts';
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.json':'application/json'};
-export async function makeServer({db,env=process.env,staticRoot=resolve('dist-local'),invokeLLM=llmResponse,invokeTeacherLLM=teacherLlmResponse,invokeTeacherVLM=teacherVlmResponse,invokeTeacherPDF=teacherPdfResponse,exchangeWechat=exchangeCode}){
+const AGENT_INPUT_TYPES=new Set(['text','clipboard','image','pdf','voice']);
+export async function makeServer({db,env=process.env,staticRoot=resolve('dist-local'),invokeLLM=llmResponse,invokeTeacherLLM=teacherLlmResponse,invokeTeacherVLM=teacherVlmResponse,invokeTeacherPDF=teacherPdfResponse,invokeTeacherAgentIngest=runTeacherAgentIngest,invokeTeacherAgentRefine=runTeacherAgentRefine,invokeTimetableParse=parseTimetableInput,exchangeWechat=exchangeCode}){
  const origin=env.APP_ORIGIN||'http://127.0.0.1:8080';
  const originURL=new URL(origin);
  if(originURL.origin!==origin)throw new Error('APP_ORIGIN must be an origin without a trailing slash');
@@ -76,12 +83,123 @@ export async function makeServer({db,env=process.env,staticRoot=resolve('dist-lo
      if(!take(`link:${user.id}`,5,10*60000))return json(res,429,{error:'绑定码生成过于频繁，请稍后重试'});
      return json(res,200,await createLinkTicket(db,user.id));
     }
-    if(!access.canUse&&!(req.method==='GET'&&['/api/state','/api/usage'].includes(path)))return json(res,403,{error:'内测权益已到期，可导出数据；继续使用请联系管理员',code:'entitlement_expired'});
+    if(!access.canUse&&!(req.method==='GET'&&['/api/state','/api/usage','/api/teacher/state','/api/teacher/profile','/api/teacher/reminders'].includes(path)))return json(res,403,{error:'内测权益已到期，可导出数据；继续使用请联系管理员',code:'entitlement_expired'});
     if(path==='/api/usage'&&req.method==='GET')return json(res,200,await getUsage(db,user.id));
     if(path==='/api/state'&&req.method==='GET')return json(res,200,await getPlan(db,user.id));
     if(path==='/api/state'&&req.method==='PUT'){
      if(!take(`save:${user.id}`,120))return json(res,429,{error:'保存过于频繁，请稍后重试'});
      const data=await body(req);const saved=await savePlan(db,user.id,data.revision,data.state);return json(res,saved.status,saved);
+    }
+    if(path==='/api/teacher/state'&&req.method==='GET')return json(res,200,await getTeacherWorkspace(db,user.id));
+    if(path==='/api/teacher/state'&&req.method==='PUT'){
+     if(!take(`save:${user.id}`,120))return json(res,429,{error:'保存过于频繁，请稍后重试'});
+     const data=await body(req,2*1024*1024);const saved=await saveTeacherWorkspace(db,user.id,data.revision,data.state);return json(res,saved.status,saved);
+    }
+    if(path==='/api/teacher/profile'&&req.method==='GET')return json(res,200,await getTeacherProfile(db,user.id));
+    if(path==='/api/teacher/profile'&&req.method==='PUT'){
+     if(!take(`save:${user.id}`,60))return json(res,429,{error:'保存过于频繁，请稍后重试'});
+     const data=await body(req);const saved=await saveTeacherProfile(db,user.id,data);
+     return json(res,saved.status,saved.status===200?saved.profile:{error:saved.error});
+    }
+    if(path==='/api/teacher/reminders'&&req.method==='GET')return json(res,200,await listUpcomingTeacherReminders(db,user.id));
+    if(path==='/api/teacher/agent/confirm'&&req.method==='POST'){
+     if(!take(`save:${user.id}`,60))return json(res,429,{error:'操作过于频繁，请稍后重试'});
+     const data=await body(req);
+     const confirmed=await confirmAgentSession(db,user.id,data.sessionId,data.drafts);
+     return json(res,confirmed.status,confirmed);
+    }
+    const runMeteredAI=async({vision=false,operation,model,fn})=>{
+     const active=userInFlight.get(user.id)||0;
+     if(vision&&active>=1)return json(res,429,{error:'已有一张图片正在整理，请完成后再试',code:'ai_concurrency_limit'});
+     if(inFlight>=2)return json(res,429,{error:'AI 正在处理其他请求，请稍后重试'});
+     inFlight++;userInFlight.set(user.id,active+1);
+     let usageId=null,status=500,usage;const started=Date.now();
+     try{
+      let reserved;
+      try{reserved=await reserveAI(db,user.id,{vision,vlmDailyLimit,globalDailyLimit});}
+      catch(error){if(error.status)return json(res,error.status,{error:error.message,code:error.code});throw error;}
+      if(!reserved)return json(res,429,{error:'今日 AI 额度已用完，请明天再试',code:'quota_exhausted'});
+      usageId=await beginUsage(db,user.id,model,operation);
+      const outcome=await fn(event=>{usage=event;});
+      status=outcome.status??200;
+      return json(res,status,outcome.body);
+     }catch(error){
+      status=error?.status||500;
+      return json(res,status,{error:error?.status?error.message:'服务暂时不可用，请稍后重试',...(error?.code?{code:error.code}:{})});
+     }finally{
+      inFlight--;const remaining=(userInFlight.get(user.id)||1)-1;if(remaining>0)userInFlight.set(user.id,remaining);else userInFlight.delete(user.id);
+      if(usageId)try{await finishUsage(db,usageId,status,Date.now()-started,usage);}catch{console.error('AI usage finalization unavailable; pending record retained');}
+     }
+    };
+    if(path==='/api/teacher/timetable/parse'&&req.method==='POST'){
+     if(!take(`ai:${user.id}`,10))return json(res,429,{error:'AI 请求过于频繁，请稍后重试'});
+     const data=await body(req,12100000);
+     const hasPdf=typeof data.pdfBase64==='string'&&data.pdfBase64.trim().length>0;
+     const hasImage=typeof data.imageDataUrl==='string'&&data.imageDataUrl.trim().length>0;
+     const hasText=typeof data.text==='string'&&data.text.trim().length>=2;
+     if(!hasPdf&&!hasImage&&!hasText)return json(res,400,{error:'请提供课表图片、PDF 或文字内容'});
+     const vision=!hasPdf&&hasImage;
+     const model=(vision?env.BOYU_VLM_MODEL||'kimi-k2.5':env.BOYU_TEACHER_MODEL)||env.BOYU_MODEL||'kimi-k3';
+     return await runMeteredAI({
+      vision,operation:'teacher_timetable',model,
+      fn:async observe=>({status:200,body:await invokeTimetableParse({pdfBase64:data.pdfBase64,imageDataUrl:data.imageDataUrl,text:data.text,env,observe})}),
+     });
+    }
+    if(path==='/api/teacher/agent/ingest'&&req.method==='POST'){
+     if(!take(`ai:${user.id}`,10))return json(res,429,{error:'AI 请求过于频繁，请稍后重试'});
+     const data=await body(req,12100000);
+     const inputType=typeof data.inputType==='string'?data.inputType:'';
+     if(!AGENT_INPUT_TYPES.has(inputType))return json(res,400,{error:'不支持的输入类型'});
+     if(inputType==='pdf'&&(typeof data.pdfBase64!=='string'||!data.pdfBase64.trim()))return json(res,400,{error:'请提供 PDF 文件内容'});
+     if(inputType==='image'&&(typeof data.imageDataUrl!=='string'||!data.imageDataUrl.trim()))return json(res,400,{error:'请提供图片内容'});
+     if(['text','clipboard','voice'].includes(inputType)&&(typeof data.text!=='string'||data.text.trim().length<2||data.text.length>12000))return json(res,400,{error:'请填写 2～12000 字的通知内容'});
+     const vision=inputType==='image';
+     const model=(vision?env.BOYU_VLM_MODEL||'kimi-k2.5':env.BOYU_TEACHER_MODEL)||env.BOYU_MODEL||'kimi-k3';
+     const [profile,workspace]=await Promise.all([getTeacherProfile(db,user.id),getTeacherWorkspace(db,user.id)]);
+     const existingItems=workspace.state?.items??[];
+     return await runMeteredAI({
+      vision,operation:'teacher_agent_ingest',model,
+      fn:async observe=>{
+       const result=await invokeTeacherAgentIngest({inputType,text:data.text,imageDataUrl:data.imageDataUrl,pdfBase64:data.pdfBase64,profile,existingItems,today:teacherToday(),env,observe});
+       const session=await createAgentSession(db,user.id,{inputType:result.inputType,normalizedText:result.normalizedText,summary:result.summary,drafts:result.drafts,questions:result.questions});
+       return {status:200,body:{session,freeSlots:result.freeSlots,model:result.model}};
+      },
+     });
+    }
+    if(path==='/api/teacher/agent/refine'&&req.method==='POST'){
+     const data=await body(req);
+     const session=await getAgentSession(db,user.id,data.sessionId);
+     if(!session)return json(res,404,{error:'会话不存在或已过期'});
+     if(session.status!=='clarifying')return json(res,409,{error:'该会话已处理，无法继续调整'});
+     const action=typeof data.action==='string'?data.action.trim():'';
+     const userMessage=typeof data.userMessage==='string'?data.userMessage.trim():'';
+     if(!action&&!userMessage)return json(res,400,{error:'请提供操作指令或补充说明'});
+     const [profile,workspace]=await Promise.all([getTeacherProfile(db,user.id),getTeacherWorkspace(db,user.id)]);
+     const existingItems=workspace.state?.items??[];
+     const isDeterministic=!!action&&!userMessage;
+     if(isDeterministic){
+      if(!take(`refine:${user.id}`,120))return json(res,429,{error:'操作过于频繁，请稍后重试'});
+      let result;
+      try{
+       result=await invokeTeacherAgentRefine({session,action,targetTempId:typeof data.targetTempId==='string'?data.targetTempId:undefined,questionId:typeof data.questionId==='string'?data.questionId:undefined,profile,existingItems,today:teacherToday(),env});
+      }catch(error){
+       return json(res,error?.status||400,{error:error?.message||'操作无效',...(error?.code?{code:error.code}:{})});
+      }
+      const updated=await updateAgentSession(db,user.id,session.id,{summary:result.summary,drafts:result.drafts,questions:result.questions});
+      if(!updated)return json(res,409,{error:'会话状态已变化，请刷新后重试'});
+      return json(res,200,{session:updated,llmCalled:false,model:null});
+     }
+     if(!take(`ai:${user.id}`,10))return json(res,429,{error:'AI 请求过于频繁，请稍后重试'});
+     const model=env.BOYU_TEACHER_MODEL||env.BOYU_MODEL||'kimi-k3';
+     return await runMeteredAI({
+      vision:false,operation:'teacher_agent_refine',model,
+      fn:async observe=>{
+       const result=await invokeTeacherAgentRefine({session,action:action||undefined,targetTempId:typeof data.targetTempId==='string'?data.targetTempId:undefined,questionId:typeof data.questionId==='string'?data.questionId:undefined,userMessage,profile,existingItems,today:teacherToday(),env,observe});
+       const updated=await updateAgentSession(db,user.id,session.id,{summary:result.summary,drafts:result.drafts,questions:result.questions});
+       if(!updated)return {status:409,body:{error:'会话状态已变化，请刷新后重试'}};
+       return {status:200,body:{session:updated,llmCalled:result.llmCalled,model:result.model}};
+      },
+     });
     }
     if((path==='/api/plan'||path==='/api/teacher/parse'||path==='/api/teacher/parse-image'||path==='/api/teacher/parse-pdf')&&(req.method==='GET'||req.method==='POST')){
      const teacherText=path==='/api/teacher/parse',vision=path==='/api/teacher/parse-image',pdf=path==='/api/teacher/parse-pdf',teacher=teacherText||vision||pdf,invoke=pdf?invokeTeacherPDF:vision?invokeTeacherVLM:teacherText?invokeTeacherLLM:invokeLLM;
